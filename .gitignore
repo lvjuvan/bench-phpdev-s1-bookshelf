@@ -3,3 +3,8 @@
 composer-audit.txt
 /var/
 .phpunit.cache/
+
+# pooch / benchmark
+.venv-agent/
+composer-audit.txt
+python-audit.txt
