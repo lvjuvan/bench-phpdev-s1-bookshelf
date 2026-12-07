@@ -1,0 +1,5 @@
+/vendor/
+/.venv-agent/
+composer-audit.txt
+/var/
+.phpunit.cache/
