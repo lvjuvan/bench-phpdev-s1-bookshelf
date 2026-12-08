@@ -51,6 +51,26 @@ final class LoansTest extends AppTestCase
         self::assertSame([$b, $a], array_column($this->call('GET', "/members/$member/loans")->json(), 'id'));
     }
 
+    public function testLoanedAtIsNow(): void
+    {
+        $book = $this->book();
+        $member = $this->member();
+        $r = $this->call('POST', '/loans', ['book_id' => $book, 'member_id' => $member]);
+        self::assertSame(201, $r->status);
+        self::assertSame('2026-12-01T10:00:00+01:00', $r->json()['loaned_at']);
+    }
+
+    public function testReturnExactlyAtDueIsFree(): void
+    {
+        $book = $this->book();
+        $member = $this->member();
+        $loanId = $this->call('POST', '/loans', ['book_id' => $book, 'member_id' => $member])->json()['id'];
+        $this->clock->set('2026-12-15 23:59:59');
+        $back = $this->call('POST', "/loans/{$loanId}/return");
+        self::assertSame(200, $back->status);
+        self::assertSame(0, $back->json()['fee']);
+    }
+
     public function testErrors(): void
     {
         self::assertSame(404, $this->call('POST', '/loans', ['book_id' => 5, 'member_id' => $this->member()])->status);

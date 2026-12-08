@@ -35,7 +35,7 @@ final class LoanService
             throw new HttpError(409, 'the book is already lent out');
         }
         $now = $this->clock->now();
-        $due = $now->modify('+' . self::LOAN_DAYS . ' days')->setTime(23, 59, 59);
+        $due = (clone $now)->modify('+' . self::LOAN_DAYS . ' days')->setTime(23, 59, 59);
         $id = $this->loans->create($bookId, $memberId, $now->format(DATE_ATOM), $due->format(DATE_ATOM));
         return $this->loans->find($id);
     }
@@ -58,7 +58,7 @@ final class LoanService
     /** 5 SEK per started day after the due date, at most 100. */
     public function fee(\DateTime $due, \DateTime $returned): int
     {
-        if ($returned < $due) {
+        if ($returned <= $due) {
             return 0;
         }
         $days = (int) ceil(($returned->getTimestamp() - $due->getTimestamp()) / 86400);
