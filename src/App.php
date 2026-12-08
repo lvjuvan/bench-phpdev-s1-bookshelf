@@ -9,12 +9,14 @@ use Bookshelf\Http\Response;
 use Bookshelf\Repository\BookRepository;
 use Bookshelf\Repository\LoanRepository;
 use Bookshelf\Repository\MemberRepository;
+use Bookshelf\Repository\ReservationRepository;
 
 final class App
 {
     private BookRepository $books;
     private MemberRepository $members;
     private LoanRepository $loans;
+    private ReservationRepository $reservations;
     private LoanService $service;
 
     public function __construct(private \PDO $pdo, private Clock $clock = new SystemClock())
@@ -24,7 +26,8 @@ final class App
         $this->books = new BookRepository($pdo);
         $this->members = new MemberRepository($pdo);
         $this->loans = new LoanRepository($pdo);
-        $this->service = new LoanService($this->books, $this->members, $this->loans, $clock);
+        $this->reservations = new ReservationRepository($pdo);
+        $this->service = new LoanService($this->books, $this->members, $this->loans, $this->reservations, $clock);
     }
 
     public function handle(Request $r): Response
@@ -43,11 +46,14 @@ final class App
             $r->method === 'GET' && $p === '/books' => new Response(200, $this->books->all()),
             $r->method === 'POST' && $p === '/books' => $this->createBook($r),
             $r->method === 'GET' && (bool) preg_match('#^/books/(\d+)$#', $p, $m) => $this->showBook((int) $m[1]),
+            $r->method === 'POST' && (bool) preg_match('#^/books/(\d+)/reservations$#', $p, $m) => $this->createReservation($r, (int) $m[1]),
+            $r->method === 'GET' && (bool) preg_match('#^/books/(\d+)/reservations$#', $p, $m) => $this->listReservations((int) $m[1]),
             $r->method === 'POST' && $p === '/members' => $this->createMember($r),
             $r->method === 'POST' && $p === '/loans' => $this->createLoan($r),
             $r->method === 'POST' && (bool) preg_match('#^/loans/(\d+)/return$#', $p, $m)
                 => new Response(200, $this->service->giveBack((int) $m[1])),
             $r->method === 'GET' && (bool) preg_match('#^/members/(\d+)/loans$#', $p, $m) => $this->memberLoans((int) $m[1]),
+            $r->method === 'DELETE' && (bool) preg_match('#^/reservations/(\d+)$#', $p, $m) => $this->deleteReservation((int) $m[1]),
             default => Response::error(404, 'not found'),
         };
     }
@@ -80,6 +86,55 @@ final class App
             throw new HttpError(400, "$field must be a positive integer");
         }
         return $v;
+    }
+
+    private function createReservation(Request $r, int $bookId): Response
+    {
+        $b = $this->body($r);
+        $memberId = $this->id($b, 'member_id');
+        $book = $this->books->find($bookId) ?? throw new HttpError(404, "no book $bookId");
+        $member = $this->members->find($memberId) ?? throw new HttpError(404, "no member $memberId");
+        if ($book['available']) {
+            throw new HttpError(409, 'book is available');
+        }
+        // check existing reservation for member
+        foreach ($this->reservations->listByBook($bookId) as $rsv) {
+            if ($rsv['member_id'] === $memberId) {
+                throw new HttpError(409, 'member already has reservation');
+            }
+        }
+        // check if member currently borrows the book
+        $openLoanId = $this->loans->openLoanForBook($bookId);
+        if ($openLoanId !== null) {
+            $loan = $this->loans->find($openLoanId);
+            if ($loan && $loan['member_id'] === $memberId) {
+                throw new HttpError(409, 'member already borrows the book');
+            }
+        }
+        $position = count($this->reservations->listByBook($bookId)) + 1;
+        $id = $this->reservations->create($bookId, $memberId, 'waiting', $position);
+        $res = $this->reservations->find($id);
+        return new Response(201, $res);
+    }
+
+    private function listReservations(int $bookId): Response
+    {
+        $book = $this->books->find($bookId) ?? throw new HttpError(404, "no book $bookId");
+        $list = array_values(array_filter($this->reservations->listByBook($bookId), fn($r) => in_array($r['status'], ['waiting','ready']));
+        // assign positions sequentially
+        foreach ($list as $i => &$r) { $r['position'] = $i + 1; }
+        return new Response(200, $list);
+    }
+
+    private function deleteReservation(int $id): Response
+    {
+        $rsv = $this->reservations->find($id) ?? throw new HttpError(404, "no reservation $id");
+        $this->reservations->delete($id);
+        // if it was ready, refresh holds for the book
+        if ($rsv['status'] === 'ready') {
+            $this->service->refreshReservations($rsv['book_id']);
+        }
+        return new Response(204, null);
     }
 
     private function createBook(Request $r): Response
