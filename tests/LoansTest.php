@@ -33,13 +33,25 @@ final class LoansTest extends AppTestCase
     public function testLateReturnCostsPerStartedDayCapped(): void
     {
         $member = $this->member();
+        // First loan: 2 days and 9 hours late, fee should be 15 SEK (3 days * 5 SEK)
         $loan = $this->call('POST', '/loans', ['book_id' => $this->book(), 'member_id' => $member])->json();
         $this->clock->set('2026-12-18 09:00:00');            // 2 days and 9 hours late
         self::assertSame(15, $this->call('POST', "/loans/{$loan['id']}/return")->json()['fee']);
 
+        // Second loan: very late, fee capped at 100 SEK
         $loan2 = $this->call('POST', '/loans', ['book_id' => $this->book('Emma', 'Jane Austen'), 'member_id' => $member])->json();
         $this->clock->set('2027-03-01 12:00:00');
         self::assertSame(100, $this->call('POST', "/loans/{$loan2['id']}/return")->json()['fee']);
+    }
+
+    public function testReturnExactlyAtDueIsFree(): void
+    {
+        $member = $this->member();
+        $loan = $this->call('POST', '/loans', ['book_id' => $this->book(), 'member_id' => $member])->json();
+        // Set clock to the exact due time returned by the loan
+        $this->clock->set($loan['due_at']);
+        $result = $this->call('POST', "/loans/{$loan['id']}/return")->json();
+        self::assertSame(0, $result['fee']);
     }
 
     public function testMemberLoansNewestFirst(): void
