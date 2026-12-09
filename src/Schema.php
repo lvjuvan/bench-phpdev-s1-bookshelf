@@ -21,5 +21,12 @@ final class Schema
             member_id INTEGER NOT NULL REFERENCES members(id),
             loaned_at TEXT NOT NULL, due_at TEXT NOT NULL,
             returned_at TEXT, fee INTEGER)');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS reservations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL REFERENCES books(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            status TEXT NOT NULL CHECK(status IN (\'waiting\', \'ready\')),
+            position INTEGER NOT NULL,
+            hold_until TEXT)');
     }
 }

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Bookshelf;
 
+use Bookshelf\Http\HttpError;
+
 use Bookshelf\Repository\BookRepository;
 use Bookshelf\Repository\LoanRepository;
 use Bookshelf\Repository\MemberRepository;
+use Bookshelf\ReservationService;
 
 final class LoanService
 {
@@ -19,6 +22,7 @@ final class LoanService
         private MemberRepository $members,
         private LoanRepository $loans,
         private Clock $clock,
+        private ReservationService $reservationService,
     ) {
     }
 
@@ -30,6 +34,24 @@ final class LoanService
         }
         if ($this->members->find($memberId) === null) {
             throw new HttpError(404, "no member $memberId");
+        }
+        // Check reservation queue
+        $queue = $this->reservationService->queue($bookId);
+        // Find first ready reservation if any
+        $ready = null;
+        foreach ($queue as $res) {
+            if ($res['status'] === 'ready') {
+                $ready = $res;
+                break;
+            }
+        }
+        if ($ready !== null) {
+            if ($ready['member_id'] !== $memberId) {
+                // Book is on hold for another member
+                throw new HttpError(409, 'the book is on hold for another member');
+            }
+            // Member has a ready reservation, will fulfill it
+            $this->reservationService->cancel($ready['id']);
         }
         if ($this->loans->openLoanForBook($bookId) !== null) {
             throw new HttpError(409, 'the book is already lent out');
@@ -52,6 +74,9 @@ final class LoanService
         }
         $now = $this->clock->now();
         $this->loans->markReturned($loanId, $now->format(DATE_ATOM), $this->fee(new \DateTime($loan['due_at']), $now));
+        // After returning, handle reservation promotion for this book
+        $bookId = $loan['book_id'];
+        $this->reservationService->handleReturn($bookId);
         return $this->loans->find($loanId);
     }
 

@@ -6,8 +6,10 @@ namespace Bookshelf;
 
 use Bookshelf\Http\Request;
 use Bookshelf\Http\Response;
+use Bookshelf\Http\HttpError;
 use Bookshelf\Repository\BookRepository;
 use Bookshelf\Repository\LoanRepository;
+use Bookshelf\ReservationService;
 use Bookshelf\Repository\MemberRepository;
 
 final class App
@@ -16,6 +18,7 @@ final class App
     private MemberRepository $members;
     private LoanRepository $loans;
     private LoanService $service;
+    private ReservationService $reservationService;
 
     public function __construct(private \PDO $pdo, private Clock $clock = new SystemClock())
     {
@@ -24,7 +27,8 @@ final class App
         $this->books = new BookRepository($pdo);
         $this->members = new MemberRepository($pdo);
         $this->loans = new LoanRepository($pdo);
-        $this->service = new LoanService($this->books, $this->members, $this->loans, $clock);
+        $this->reservationService = new ReservationService(new \Bookshelf\Repository\ReservationRepository($pdo), $this->loans, $this->books, $this->members, $clock);
+        $this->service = new LoanService($this->books, $this->members, $this->loans, $clock, $this->reservationService);
     }
 
     public function handle(Request $r): Response
@@ -45,6 +49,8 @@ final class App
             $r->method === 'GET' && (bool) preg_match('#^/books/(\d+)$#', $p, $m) => $this->showBook((int) $m[1]),
             $r->method === 'POST' && $p === '/members' => $this->createMember($r),
             $r->method === 'POST' && $p === '/loans' => $this->createLoan($r),
+            $r->method === 'POST' && (bool) preg_match('#^/books/(\d+)/reservations$#', $p, $m) => $this->createReservation((int) $m[1], $r),
+            $r->method === 'GET' && (bool) preg_match('#^/books/(\d+)/reservations$#', $p, $m) => $this->listReservations((int) $m[1]),
             $r->method === 'POST' && (bool) preg_match('#^/loans/(\d+)/return$#', $p, $m)
                 => new Response(200, $this->service->giveBack((int) $m[1])),
             $r->method === 'GET' && (bool) preg_match('#^/members/(\d+)/loans$#', $p, $m) => $this->memberLoans((int) $m[1]),
@@ -122,5 +128,25 @@ final class App
             return Response::error(404, "no member $id");
         }
         return new Response(200, $this->loans->forMember($id));
+    }
+
+    private function createReservation(int $bookId, Request $r): Response
+    {
+        $body = $this->body($r);
+        $memberId = self::id($body, 'member_id');
+        $reservation = $this->reservationService->create($bookId, $memberId);
+        return new Response(201, $reservation, ['Location' => "/reservations/{$reservation['id']}"]);
+    }
+
+    private function listReservations(int $bookId): Response
+    {
+        $queue = $this->reservationService->queue($bookId);
+        return new Response(200, $queue);
+    }
+
+    private function cancelReservation(int $reservationId): Response
+    {
+        $this->reservationService->cancel($reservationId);
+        return new Response(204, null);
     }
 }
